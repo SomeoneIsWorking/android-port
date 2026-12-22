@@ -452,7 +452,7 @@ def parse_args() -> argparse.Namespace:
     dependencies.add_argument("--ndk", type=Path, required=True)
     dependencies.add_argument("--prefix", type=Path, required=True)
     dependencies.add_argument(
-        "--abi", choices=("arm64-v8a", "x86_64"), default="arm64-v8a"
+        "--abi", choices=tuple(NDK_TRIPLES), default="arm64-v8a"
     )
     dependencies.add_argument("--api", type=int, default=DEFAULT_ANDROID_API)
     dependencies.add_argument(

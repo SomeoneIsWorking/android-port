@@ -210,6 +210,8 @@ ExternalProject_Add(xz
 
 if(ANDROID_ABI STREQUAL "arm64-v8a")
   set(ANDROID_PORT_OPENSSL_TARGET android-arm64)
+elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
+  set(ANDROID_PORT_OPENSSL_TARGET android-arm)
 elseif(ANDROID_ABI STREQUAL "x86_64")
   set(ANDROID_PORT_OPENSSL_TARGET android-x86_64)
 else()

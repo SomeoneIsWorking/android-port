@@ -7,7 +7,7 @@ import tarfile
 import urllib.request
 from pathlib import Path, PurePosixPath
 
-from android_native_contract import NDK_TRIPLES, ROOT, NativeDependencyRequest
+from android_native_contract import NDK_CLANG_TRIPLES, ROOT, NativeDependencyRequest
 
 FFMPEG_VERSION = "n7.1.1"
 FFMPEG_URL = (
@@ -34,6 +34,15 @@ FFMPEG_FEATURES = (
 # library -- measured on an ARM64 Android port, the scalar yuv2rgb and IDCT
 # fallbacks were 13.7% of its samples during video playback.
 FFMPEG_CFLAGS = ("-fPIC", "-fvisibility=hidden")
+
+
+def ffmpeg_target(abi: str) -> tuple[str, str]:
+    """FFmpeg's names for the architecture and the least processor of `abi`."""
+    return {
+        "arm64-v8a": ("--arch=aarch64", "--cpu=armv8-a"),
+        "armeabi-v7a": ("--arch=arm", "--cpu=armv7-a"),
+        "x86_64": ("--arch=x86_64", "--cpu=x86-64"),
+    }[abi]
 
 
 def ffmpeg_assembly_configuration(abi: str) -> tuple[str, ...]:
@@ -151,7 +160,7 @@ def ffmpeg_build(request: NativeDependencyRequest, jobs: int) -> None:
     if len(prebuilts) != 1:
         raise SystemExit(f"expected one Android NDK toolchain, found {len(prebuilts)}")
     toolchain = prebuilts[0]
-    triple = NDK_TRIPLES[request.abi]
+    triple = NDK_CLANG_TRIPLES[request.abi]
     compiler = toolchain / f"{triple}{request.api}-clang"
     compiler_cpp = toolchain / f"{triple}{request.api}-clang++"
     for program in (
@@ -167,8 +176,7 @@ def ffmpeg_build(request: NativeDependencyRequest, jobs: int) -> None:
         str(source / "configure"),
         f"--prefix={request.prefix}",
         "--target-os=android",
-        "--arch=aarch64" if request.abi == "arm64-v8a" else "--arch=x86_64",
-        "--cpu=armv8-a" if request.abi == "arm64-v8a" else "--cpu=x86-64",
+        *ffmpeg_target(request.abi),
         "--enable-cross-compile",
         f"--cc={compiler}",
         f"--cxx={compiler_cpp}",

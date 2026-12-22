@@ -105,6 +105,10 @@ def main() -> int:
         cxx_shared.parent.mkdir(parents=True)
         cxx_shared.touch()
         assert android_port.ndk_cxx_shared_library(ndk, "arm64-v8a") == cxx_shared
+        arm = cxx_shared.parent.parent / "arm-linux-androideabi/libc++_shared.so"
+        arm.parent.mkdir()
+        arm.touch()
+        assert android_port.ndk_cxx_shared_library(ndk, "armeabi-v7a") == arm
     assert (
         android_port.removable_emulator_test_directory(
             "/sdcard/Download/benefactor-emulator-test"

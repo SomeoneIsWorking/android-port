@@ -102,8 +102,11 @@ NATIVE_DEPENDENCY_FILES = tuple(
 )
 NDK_TRIPLES = {
     "arm64-v8a": "aarch64-linux-android",
+    "armeabi-v7a": "arm-linux-androideabi",
     "x86_64": "x86_64-linux-android",
 }
+# The NDK names 32-bit ARM's compilers apart from its library directory.
+NDK_CLANG_TRIPLES = {**NDK_TRIPLES, "armeabi-v7a": "armv7a-linux-androideabi"}
 
 
 @dataclass(frozen=True)
