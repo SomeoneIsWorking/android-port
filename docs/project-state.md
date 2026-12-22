@@ -19,7 +19,7 @@ package contract on the declared Android ABI/API floor.
 
 | ID | Capability or outcome | State | Factual dependency | Goals |
 | --- | --- | --- | --- | --- |
-| S001 | Pinned Android native dependency prefix for SDL3, SDL3_image, SDL3_ttf, FreeType, fmt, bzip2, OpenSSL, curl, libwebp, libogg/libvorbis and FFmpeg | partial | — | — |
+| S001 | Pinned Android native dependency prefix for SDL3, SDL3_image, SDL3_ttf, FreeType, fmt, bzip2, liblzma, OpenSSL, curl, libwebp, libogg/libvorbis and FFmpeg | partial | — | — |
 | S002 | Profile-owned ABI/API/capability validation | verified | S001 | — |
 | S003 | Exact runtime library staging for a title package | verified | S001, S002 | — |
 | S004 | Shared emulator lock and serial policy | partial | S002 | — |

@@ -13,6 +13,8 @@ set(ANDROID_PORT_BZIP2_REVISION "6a8690fc8d26c815e798c588f796eabe9d684cf0")
 
 set(ANDROID_PORT_OPENSSL_VERSION "3.5.9")
 set(ANDROID_PORT_OPENSSL_SHA256 "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a")
+set(ANDROID_PORT_XZ_VERSION "5.8.5")
+set(ANDROID_PORT_XZ_SHA256 "7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789")
 set(ANDROID_PORT_CURL_VERSION "8.23.0")
 set(ANDROID_PORT_CURL_SHA256 "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5")
 set(ANDROID_PORT_WEBP_VERSION "1.6.0")
@@ -185,6 +187,26 @@ ExternalProject_Add(bzip2
     -S "${CMAKE_CURRENT_SOURCE_DIR}/bzip2" -B <BINARY_DIR> -G Ninja
     ${ANDROID_PORT_COMMON_CMAKE_ARGS} -DBZIP2_SOURCE=<SOURCE_DIR>
   BUILD_BYPRODUCTS "${CMAKE_INSTALL_PREFIX}/lib/libbz2.a")
+
+# liblzma alone: none of xz's programs.
+ExternalProject_Add(xz
+  PREFIX "${CMAKE_BINARY_DIR}/xz"
+  SOURCE_DIR "${CMAKE_BINARY_DIR}/sources/xz"
+  URL https://github.com/tukaani-project/xz/releases/download/v${ANDROID_PORT_XZ_VERSION}/xz-${ANDROID_PORT_XZ_VERSION}.tar.gz
+  URL_HASH SHA256=${ANDROID_PORT_XZ_SHA256}
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  CMAKE_ARGS
+    ${ANDROID_PORT_COMMON_CMAKE_ARGS}
+    -DBUILD_SHARED_LIBS=OFF
+    -DBUILD_TESTING=OFF
+    -DXZ_NLS=OFF
+    -DXZ_DOC=OFF
+    -DXZ_TOOL_XZ=OFF
+    -DXZ_TOOL_XZDEC=OFF
+    -DXZ_TOOL_LZMADEC=OFF
+    -DXZ_TOOL_LZMAINFO=OFF
+    -DXZ_TOOL_SCRIPTS=OFF
+  BUILD_BYPRODUCTS "${CMAKE_INSTALL_PREFIX}/lib/liblzma.a")
 
 if(ANDROID_ABI STREQUAL "arm64-v8a")
   set(ANDROID_PORT_OPENSSL_TARGET android-arm64)
@@ -361,8 +383,22 @@ ExternalProject_Add(nanosvg
     <SOURCE_DIR>/src/nanosvg.h <SOURCE_DIR>/src/nanosvgrast.h
     "${CMAKE_INSTALL_PREFIX}/include/nanosvg/")
 
+# SDL's projects install their licences themselves; these do not.
+function(android_port_install_licenses project)
+  ExternalProject_Get_Property(${project} SOURCE_DIR)
+  list(TRANSFORM ARGN PREPEND "${SOURCE_DIR}/")
+  ExternalProject_Add_Step(${project} licenses
+    DEPENDEES install
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_INSTALL_PREFIX}/share/licenses/${project}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ARGN}
+      "${CMAKE_INSTALL_PREFIX}/share/licenses/${project}/")
+endfunction()
+android_port_install_licenses(freetype LICENSE.TXT docs/FTL.TXT)
+android_port_install_licenses(openssl LICENSE.txt)
+android_port_install_licenses(xz COPYING COPYING.0BSD)
+
 add_custom_target(android_port_native_dependencies
-  DEPENDS freetype sdl3 fmt libpng sdl3_image sdl3_ttf bzip2 openssl curl webp ogg vorbis
+  DEPENDS freetype sdl3 fmt libpng sdl3_image sdl3_ttf bzip2 xz openssl curl webp ogg vorbis
     harfbuzz sqlite json nanosvg)
 
 configure_file(android-port-dependencies.json.in android-port-dependencies.json @ONLY)

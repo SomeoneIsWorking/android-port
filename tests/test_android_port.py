@@ -80,6 +80,7 @@ def main() -> int:
     assert "-G" in configure and configure[configure.index("-G") + 1] == "Ninja"
     assert "lib/libSDL3_ttf.a" in android_port.dependency_files(("text",))
     assert "lib/libbz2.a" in android_port.dependency_files(("bzip2",))
+    assert "lib/liblzma.a" in android_port.dependency_files(("lzma",))
     assert android_port.ffmpeg_required_files(contract.prefix)[0] == Path(
         "/work/prefix/include/libavutil/avutil.h"
     )

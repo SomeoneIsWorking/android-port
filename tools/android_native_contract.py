@@ -52,6 +52,11 @@ DEPENDENCY_CAPABILITY_FILES = {
     ),
     "svg": ("include/nanosvg/nanosvg.h", "include/nanosvg/nanosvgrast.h"),
     "bzip2": ("include/bzlib.h", "lib/libbz2.a"),
+    "lzma": (
+        "include/lzma.h",
+        "lib/liblzma.a",
+        "lib/cmake/liblzma/liblzma-config.cmake",
+    ),
     "tls": (
         "include/openssl/ssl.h",
         "lib/libssl.a",
