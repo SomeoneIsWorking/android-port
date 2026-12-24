@@ -8,7 +8,7 @@ actions/layout, UI art, and release evidence. This repository owns the build/pac
 them: pinned Gradle/NDK contract validation, the common cross-compiled native
 dependency prefix, native-artifact staging, APK inspection, and the common Android
 Virtual Device policy. The prefix holds the pinned SDL3 (from the `SomeoneIsWorking/SDL` fork, which
-remakes a Vulkan surface Android lost while the app was away), SDL3_image, SDL3_ttf, FreeType,
+remakes a Vulkan surface or an audio stream Android lost while the app was away), SDL3_image, SDL3_ttf, FreeType,
 fmt, bzip2, liblzma, OpenSSL 3, curl, libwebp, libogg/libvorbis, libpng, HarfBuzz, SQLite,
 nlohmann/json, nanosvg and minimal static FFmpeg set
 required by native ports; its manifest records
