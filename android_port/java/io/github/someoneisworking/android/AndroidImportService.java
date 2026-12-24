@@ -38,6 +38,14 @@ public final class AndroidImportService extends Service {
         return START_NOT_STICKY;
     }
 
+    /**
+     * Android 15 ends a dataSync service after six hours a day and kills an app whose service stays.
+     * No @Override: the method is new in API 35, and titles compile against older ones.
+     */
+    public void onTimeout(int startId, int foregroundServiceType) {
+        stopSelf();
+    }
+
     @Override
     public void onDestroy() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
