@@ -96,7 +96,8 @@ It includes the NDK's own, which puts `-g` on every compile, and changes two thi
   build tree needs `-DANDROID_PORT_THIN_ARCHIVES=OFF`.
 
 `stage-package-runtime` gives Gradle stripped libraries, which Gradle copies several times. The library in the title's
-build tree keeps the lines; keep that file of each release to read its crashes. A title with its own staging uses
+build tree keeps the lines; keep that file of each release to read its crashes. An app
+bundle's crash symbols for Google Play are made from the staged library, so a Play build stages the unstripped one. A title with its own staging uses
 `stage_stripped_library(library, destination, ndk)`.
 
 It supplies title-specific Gradle source, assets, package ID, version and signing

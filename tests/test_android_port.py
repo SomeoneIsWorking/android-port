@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -29,6 +30,29 @@ SPEC.loader.exec_module(android_port)
 def temporary_directory() -> tempfile.TemporaryDirectory[str]:
     TEST_SCRATCH.mkdir(parents=True, exist_ok=True)
     return tempfile.TemporaryDirectory(dir=TEST_SCRATCH)
+
+
+def check_toolchain_flags() -> None:
+    """CMake reads the toolchain file twice in a first configure and once later; the flags have to be the same."""
+    with temporary_directory() as directory:
+        ndk = Path(directory)
+        toolchain = ndk / "build/cmake/android.toolchain.cmake"
+        toolchain.parent.mkdir(parents=True)
+        toolchain.write_text('set(CMAKE_CXX_FLAGS "-g ${CMAKE_CXX_FLAGS}")\n')
+        script = ndk / "read_twice.cmake"
+        script.write_text(
+            f'include("{ROOT}/cmake/android.toolchain.cmake")\n'
+            f'include("{ROOT}/cmake/android.toolchain.cmake")\n'
+            'message("${CMAKE_CXX_FLAGS}|${CMAKE_SHARED_LINKER_FLAGS}")\n'
+        )
+        read = subprocess.run(
+            ["cmake", f"-DANDROID_PORT_NDK={ndk}", "-P", str(script)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert read.stderr.count("-gline-tables-only") == 1, read.stderr
+        assert read.stderr.count("--compress-debug-sections") == 1, read.stderr
 
 
 def check_shared_prefix() -> None:
@@ -106,6 +130,7 @@ def check_shared_prefix() -> None:
 
 
 def main() -> int:
+    check_toolchain_flags()
     check_shared_prefix()
     assert android_port.SHARED_AVD == "codex_shared_api35"
     assert android_port.DEFAULT_ANDROID_API == 21

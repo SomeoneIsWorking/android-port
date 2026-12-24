@@ -3,6 +3,7 @@
 import hashlib
 import os
 import subprocess
+import sys
 import tarfile
 import urllib.request
 from pathlib import Path, PurePosixPath
@@ -205,9 +206,13 @@ def ffmpeg_build(
         "--extra-version=android-port",
         *ffmpeg_assembly_configuration(request.abi),
     ]
-    subprocess.run(configure, cwd=build_directory, check=True)
-    subprocess.run(["make", f"-j{jobs}"], cwd=build_directory, check=True)
-    subprocess.run(["make", "install"], cwd=build_directory, check=True)
+    subprocess.run(configure, cwd=build_directory, check=True, stdout=sys.stderr)
+    subprocess.run(
+        ["make", f"-j{jobs}"], cwd=build_directory, check=True, stdout=sys.stderr
+    )
+    subprocess.run(
+        ["make", "install"], cwd=build_directory, check=True, stdout=sys.stderr
+    )
     if not all(path.is_file() for path in required):
         raise SystemExit(
             "FFmpeg install completed without required files: "
