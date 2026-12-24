@@ -1,8 +1,14 @@
 """Cross-compiled shared native prefix build, metadata, and NDK runtime staging."""
 
+import fcntl
 import json
+import os
 import shutil
 import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from android_media import (
@@ -16,9 +22,15 @@ from android_native_contract import (
     NATIVE_DEPENDENCY_FILES,
     NATIVE_DEPS_SOURCE,
     NDK_TRIPLES,
-    ROOT,
     NativeDependencyRequest,
+    dependency_digest,
+    dependency_root,
+    ndk_version,
+    toolchain_arguments,
 )
+
+# A shared prefix no project asked for in this time goes when another one is built.
+UNUSED_DAYS = 30
 
 
 def ndk_cxx_shared_library(ndk: Path, abi: str) -> Path:
@@ -64,6 +76,8 @@ def publish_dependency_manifest(request: NativeDependencyRequest) -> None:
         "libraries": list(FFMPEG_LIBRARIES),
     }
     content["capabilities"] = list(DEPENDENCY_CAPABILITY_FILES)
+    content["inputs"] = _inputs(request)
+    content["ndk"] = str(request.ndk)
     manifest.write_text(
         json.dumps(content, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
@@ -80,10 +94,8 @@ def native_dependency_configure_command(
         str(build_directory),
         "-G",
         "Ninja",
-        f"-DCMAKE_TOOLCHAIN_FILE={request.ndk / 'build/cmake/android.toolchain.cmake'}",
-        f"-DANDROID_ABI={request.abi}",
-        f"-DANDROID_PLATFORM=android-{request.api}",
-        "-DANDROID_STL=c++_shared",
+        *toolchain_arguments(request.ndk, request.abi, request.api),
+        f"-DANDROID_PORT_DOWNLOADS={dependency_root() / 'downloads'}",
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_INSTALL_LIBDIR=lib",
         f"-DCMAKE_INSTALL_PREFIX={request.prefix}",
@@ -133,45 +145,100 @@ def stage_native_dependency_metadata(
     shutil.copy2(ndk_cxx_shared_library(request.ndk, request.abi), runtime)
 
 
+def _inputs(request: NativeDependencyRequest) -> str:
+    return dependency_digest(ndk_version(request.ndk), request.abi, request.api)
+
+
+def native_dependencies_built(request: NativeDependencyRequest) -> bool:
+    """Whether the prefix is whole and was built from exactly these inputs."""
+    try:
+        manifest = json.loads(
+            native_dependency_manifest(request).read_text(encoding="utf-8")
+        )
+    except (OSError, json.JSONDecodeError):
+        return False
+    return manifest.get("inputs") == _inputs(request) and not _missing(request)
+
+
+def _missing(request: NativeDependencyRequest) -> list[Path]:
+    wanted = (
+        *(request.prefix / relative for relative in NATIVE_DEPENDENCY_FILES),
+        native_dependency_cxx_runtime(request),
+    )
+    return [path for path in wanted if not path.is_file()]
+
+
+@contextmanager
+def _building(prefix: Path) -> Iterator[None]:
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    with (prefix.parent / f"{prefix.name}.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def remove_unused_prefixes(used: Path) -> None:
+    """Remove the shared prefixes beside `used` that no project asked for in UNUSED_DAYS."""
+    if not used.is_relative_to(dependency_root()):
+        return
+    oldest = time.time() - UNUSED_DAYS * 86400
+    for manifest in used.parent.glob("*-*/android-port-dependencies.json"):
+        if manifest.parent != used and manifest.stat().st_mtime < oldest:
+            print(
+                f"Removing an Android dependency prefix no longer used: {manifest.parent}",
+                file=sys.stderr,
+            )
+            shutil.rmtree(manifest.parent)
+            (used.parent / f"{manifest.parent.name}.lock").unlink(missing_ok=True)
+
+
 def build_native_dependencies(request: NativeDependencyRequest, jobs: int) -> int:
+    """Build the prefix unless it already holds exactly this. Sources and objects go once it is whole."""
     toolchain = request.ndk / "build" / "cmake" / "android.toolchain.cmake"
     if not toolchain.is_file():
         raise SystemExit(f"Android NDK toolchain is missing: {toolchain}")
     if jobs <= 0:
         raise SystemExit("build-native-deps --jobs must be positive")
-    build_directory = ROOT / "build" / "native-deps" / f"{request.abi}-api{request.api}"
-    cache = build_directory / "CMakeCache.txt"
-    if cache.is_file() and "CMAKE_GENERATOR:INTERNAL=Ninja" not in cache.read_text():
-        shutil.rmtree(build_directory)
+    with _building(request.prefix):
+        if not native_dependencies_built(request):
+            _build(request, jobs)
+            remove_unused_prefixes(request.prefix)
+        os.utime(native_dependency_manifest(request))
+    print(f"Android dependency prefix: {request.prefix}")
+    return 0
+
+
+def _build(request: NativeDependencyRequest, jobs: int) -> None:
+    # Only a prefix this tool made is emptied.
+    if native_dependency_manifest(request).is_file():
+        shutil.rmtree(request.prefix)
+    work = request.prefix.with_name(f"{request.prefix.name}.work")
+    if work.exists():
+        shutil.rmtree(work)
+    # Progress goes to standard error: a caller reads the prefix from standard output.
     subprocess.run(
-        native_dependency_configure_command(request, build_directory), check=True
+        native_dependency_configure_command(request, work),
+        check=True,
+        stdout=sys.stderr,
     )
     subprocess.run(
         [
             "cmake",
             "--build",
-            str(build_directory),
+            str(work),
             "--target",
             "android_port_native_dependencies",
             "--parallel",
             str(jobs),
         ],
         check=True,
+        stdout=sys.stderr,
     )
-    stage_native_dependency_metadata(request, build_directory)
-    ffmpeg_build(request, jobs)
-    publish_dependency_manifest(request)
-    missing = [
-        request.prefix / relative
-        for relative in ("android-port-dependencies.json", *NATIVE_DEPENDENCY_FILES)
-        if not (request.prefix / relative).is_file()
-    ]
-    if not native_dependency_cxx_runtime(request).is_file():
-        missing.append(native_dependency_cxx_runtime(request))
-    if missing:
+    ffmpeg_build(request, jobs, dependency_root() / "downloads", work / "ffmpeg")
+    stage_native_dependency_metadata(request, work)
+    if missing := _missing(request):
         raise SystemExit(
             "Android dependency install omitted required artifacts:\n"
             + "\n".join(str(path) for path in missing)
         )
-    print(f"Android dependency prefix: {request.prefix}")
-    return 0
+    publish_dependency_manifest(request)
+    shutil.rmtree(work)

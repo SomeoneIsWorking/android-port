@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,7 +31,82 @@ def temporary_directory() -> tempfile.TemporaryDirectory[str]:
     return tempfile.TemporaryDirectory(dir=TEST_SCRATCH)
 
 
+def check_shared_prefix() -> None:
+    """One prefix per NDK, ABI, API and pins, built once whoever asks."""
+    from android_native_contract import dependency_digest, ndk_version
+    from android_native_dependencies import UNUSED_DAYS
+
+    with temporary_directory() as temporary:
+        root = Path(temporary)
+        ndk = root / "ndk"
+        toolchain = ndk / "build/cmake/android.toolchain.cmake"
+        toolchain.parent.mkdir(parents=True)
+        toolchain.touch()
+        (ndk / "source.properties").write_text("Pkg.Desc = x\nPkg.Revision = 28.2.1\n")
+        assert ndk_version(ndk) == "28.2.1"
+        assert (
+            len(
+                {
+                    dependency_digest("28.2.1", "arm64-v8a", 21),
+                    dependency_digest("28.2.1", "arm64-v8a", 24),
+                    dependency_digest("28.2.1", "x86_64", 21),
+                    dependency_digest("29.0.1", "arm64-v8a", 21),
+                }
+            )
+            == 4
+        )
+        with patch.dict(os.environ, {"ANDROID_PORT_DEPS_DIR": str(root / "deps")}):
+            prefix = android_port.shared_prefix("28.2.1", "arm64-v8a", 21)
+            assert prefix.parent == (root / "deps/ndk-28.2.1/android-21").resolve()
+            request = android_port.NativeDependencyRequest("arm64-v8a", 21, ndk, prefix)
+            unused = prefix.with_name("arm64-v8a-0123456789ab")
+            recent = prefix.with_name("arm64-v8a-ba9876543210")
+            for other, days in ((unused, UNUSED_DAYS + 1), (recent, UNUSED_DAYS - 1)):
+                other.mkdir(parents=True)
+                manifest = other / "android-port-dependencies.json"
+                manifest.write_text("{}")
+                then = time.time() - days * 86400
+                os.utime(manifest, (then, then))
+            builds = []
+
+            def build(asked: object, _jobs: int) -> None:
+                builds.append(asked)
+                for relative in android_port.NATIVE_DEPENDENCY_FILES:
+                    (prefix / relative).parent.mkdir(parents=True, exist_ok=True)
+                    (prefix / relative).touch()
+                runtime = android_port.native_dependency_cxx_runtime(request)
+                runtime.parent.mkdir(parents=True, exist_ok=True)
+                runtime.touch()
+                (prefix / "android-port-dependencies.json").write_text(
+                    json.dumps({"inputs": dependency_digest("28.2.1", "arm64-v8a", 21)})
+                )
+
+            with patch("android_native_dependencies._build", side_effect=build):
+                android_port.build_native_dependencies(request, 1)
+                android_port.build_native_dependencies(request, 1)
+                assert len(builds) == 1, "a whole prefix was built again"
+                assert not unused.exists() and recent.exists()
+                (prefix / "lib/libssl.a").unlink()
+                android_port.build_native_dependencies(request, 1)
+                assert len(builds) == 2, "a prefix with a missing library was taken"
+
+            dependencies = {"ndk": "28.2.1"}
+            source = root / "profile.json"
+            assert (
+                android_port.profile_prefix(source, dependencies, "arm64-v8a", 21)
+                == prefix
+            )
+            for wrong in ({}, {"ndk": "28.2.1", "prefix": "../deps"}):
+                try:
+                    android_port.profile_prefix(source, wrong, "arm64-v8a", 21)
+                except SystemExit as error:
+                    assert "either ndk" in str(error)
+                else:
+                    raise AssertionError(f"profile accepted {wrong}")
+
+
 def main() -> int:
+    check_shared_prefix()
     assert android_port.SHARED_AVD == "codex_shared_api35"
     assert android_port.DEFAULT_ANDROID_API == 21
     from android_java import java_major
@@ -141,10 +218,17 @@ def main() -> int:
         cxx_runtime = prefix / "share/android-port/cxx/arm64-v8a/libc++_shared.so"
         cxx_runtime.parent.mkdir(parents=True, exist_ok=True)
         cxx_runtime.write_bytes(b"ndk runtime")
+        ndk = workspace / "ndk"
+        strip = ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+        strip.parent.mkdir(parents=True)
+        # llvm-strip --strip-unneeded -o <destination> <library>
+        strip.write_text('#!/bin/sh\nprintf "stripped " | cat - "$4" > "$3"\n')
+        strip.chmod(0o755)
         (prefix / "android-port-dependencies.json").write_text(
             json.dumps(
                 {
                     "schema": 1,
+                    "ndk": str(ndk),
                     "abi": "arm64-v8a",
                     "platform": "android-26",
                     "capabilities": list(android_port.DEPENDENCY_CAPABILITY_FILES),
@@ -193,9 +277,10 @@ def main() -> int:
         )
         assert android_port.stage_package_runtime(profile) == 0
         staged = workspace / "title/build/android/native/arm64-v8a"
-        assert (staged / "libmain.so").read_bytes() == b"title runtime"
-        assert (staged / "libSDL3.so").read_bytes() == b"lib/libSDL3.so"
-        assert (staged / "libc++_shared.so").read_bytes() == b"ndk runtime"
+        assert (staged / "libmain.so").read_bytes() == b"stripped title runtime"
+        assert native_library.read_bytes() == b"title runtime"
+        assert (staged / "libSDL3.so").read_bytes() == b"stripped lib/libSDL3.so"
+        assert (staged / "libc++_shared.so").read_bytes() == b"stripped ndk runtime"
         manifest = prefix / "android-port-dependencies.json"
         current = manifest.read_text(encoding="utf-8")
         manifest.write_text(

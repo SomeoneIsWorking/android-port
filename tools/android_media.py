@@ -1,13 +1,13 @@
 """Pinned FFmpeg Android build; all media consumers share one feature contract."""
 
 import hashlib
-import shutil
+import os
 import subprocess
 import tarfile
 import urllib.request
 from pathlib import Path, PurePosixPath
 
-from android_native_contract import NDK_CLANG_TRIPLES, ROOT, NativeDependencyRequest
+from android_native_contract import NDK_CLANG_TRIPLES, NativeDependencyRequest
 
 FFMPEG_VERSION = "n7.1.1"
 FFMPEG_URL = (
@@ -102,8 +102,9 @@ def ffmpeg_archive_root(members: list[tarfile.TarInfo]) -> str:
     return roots.pop()
 
 
-def ffmpeg_source_tree(cache: Path) -> Path:
-    downloaded = ffmpeg_archive(cache)
+def ffmpeg_source_tree(downloads: Path, cache: Path) -> Path:
+    downloaded = ffmpeg_archive(downloads)
+    cache.mkdir(parents=True, exist_ok=True)
     with tarfile.open(downloaded, "r:gz") as bundle:
         members = bundle.getmembers()
         source = cache / ffmpeg_archive_root(members)
@@ -127,34 +128,14 @@ def ffmpeg_source_tree(cache: Path) -> Path:
     return source
 
 
-def ffmpeg_build(request: NativeDependencyRequest, jobs: int) -> None:
-    marker = request.prefix / ".android-port-ffmpeg-contract"
+def ffmpeg_build(
+    request: NativeDependencyRequest, jobs: int, downloads: Path, work: Path
+) -> None:
+    """Build FFmpeg below `work` and install it into the prefix."""
     required = ffmpeg_required_files(request.prefix)
-    contract = ffmpeg_contract(request)
-    if (
-        marker.is_file()
-        and marker.read_text(encoding="utf-8") == contract
-        and all(path.is_file() for path in required)
-    ):
-        return
-
-    source = ffmpeg_source_tree(ROOT / "build" / "source-cache")
-    build_directory = ROOT / "build" / "ffmpeg" / f"{request.abi}-api{request.api}"
-    if build_directory.exists():
-        shutil.rmtree(build_directory)
-    for file in (*required, marker):
-        if file.exists():
-            file.unlink()
-    for directory in (
-        request.prefix / "include/libavcodec",
-        request.prefix / "include/libavformat",
-        request.prefix / "include/libavutil",
-        request.prefix / "include/libswresample",
-        request.prefix / "include/libswscale",
-    ):
-        if directory.exists():
-            shutil.rmtree(directory)
-    build_directory.mkdir(parents=True, exist_ok=True)
+    source = ffmpeg_source_tree(downloads, work)
+    build_directory = work / "build"
+    build_directory.mkdir()
 
     prebuilts = list((request.ndk / "toolchains/llvm/prebuilt").glob("*/bin"))
     if len(prebuilts) != 1:
@@ -172,13 +153,15 @@ def ffmpeg_build(request: NativeDependencyRequest, jobs: int) -> None:
         if not program.is_file():
             raise SystemExit(f"Android FFmpeg tool is missing: {program}")
 
+    launcher = os.environ.get("CMAKE_C_COMPILER_LAUNCHER", "")
+    launcher = f"{launcher} " if launcher else ""
     configure = [
         str(source / "configure"),
         f"--prefix={request.prefix}",
         "--target-os=android",
         *ffmpeg_target(request.abi),
         "--enable-cross-compile",
-        f"--cc={compiler}",
+        f"--cc={launcher}{compiler}",
         f"--cxx={compiler_cpp}",
         f"--strip={toolchain / 'llvm-strip'}",
         f"--nm={toolchain / 'llvm-nm'}",
@@ -230,4 +213,3 @@ def ffmpeg_build(request: NativeDependencyRequest, jobs: int) -> None:
             "FFmpeg install completed without required files: "
             + ", ".join(str(path) for path in required if not path.is_file())
         )
-    marker.write_text(contract, encoding="utf-8")

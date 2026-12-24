@@ -33,7 +33,11 @@ from android_native_contract import (
     NATIVE_DEPS_SOURCE,
     NDK_TRIPLES,
     NativeDependencyRequest,
+    dependency_root,
+    ndk_version,
     pinned_dependency_revisions,
+    shared_prefix,
+    toolchain_arguments,
 )
 from android_native_dependencies import (
     build_native_dependencies,
@@ -46,6 +50,7 @@ from android_native_dependencies import (
 from android_package import (
     inspect_apk_runtime,
     stage_gradle_runtime,
+    stage_stripped_library,
     verify_apk_signature,
     verify_native_entry,
 )
@@ -59,6 +64,7 @@ __all__ = [
     "NDK_TRIPLES",
     "NativeDependencyRequest",
     "build_native_dependencies",
+    "dependency_root",
     "ffmpeg_archive_root",
     "ffmpeg_assembly_configuration",
     "ffmpeg_contract",
@@ -70,7 +76,10 @@ __all__ = [
     "native_dependency_manifest",
     "ndk_cxx_shared_library",
     "select_java_home",
+    "shared_prefix",
     "stage_gradle_runtime",
+    "stage_stripped_library",
+    "toolchain_arguments",
     "verify_apk_signature",
     "verify_native_entry",
 ]
@@ -152,11 +161,34 @@ def native_dependency_request_for_profile(
     profile: AndroidPortProfile, ndk: Path
 ) -> NativeDependencyRequest:
     """Keep ABI/API/prefix selection in the portable title profile, not each build command."""
+    if profile.prefix.is_relative_to(dependency_root()) and profile.prefix != (
+        shared := shared_prefix(ndk_version(ndk), profile.abi, profile.api)
+    ):
+        raise SystemExit(
+            f"Android profile {profile.source} names another NDK than {ndk}: "
+            f"it means {profile.prefix}, this NDK's prefix is {shared}"
+        )
     return NativeDependencyRequest(
         abi=profile.abi,
         api=profile.api,
         ndk=ndk.resolve(),
         prefix=profile.prefix,
+    )
+
+
+def profile_prefix(
+    profile: Path, dependencies: dict[str, object], abi: str, api: int
+) -> Path:
+    """The shared prefix for the profile's NDK version, or the prefix a profile names itself."""
+    if ("ndk" in dependencies) == ("prefix" in dependencies):
+        raise SystemExit(
+            "Android profile nativeDependencies names either ndk (a version) or prefix"
+        )
+    if "ndk" in dependencies:
+        version = profile_string(dependencies["ndk"], "nativeDependencies.ndk")
+        return shared_prefix(version, abi, api)
+    return profile_relative_path(
+        profile, dependencies["prefix"], "nativeDependencies.prefix"
     )
 
 
@@ -202,9 +234,7 @@ def load_android_port_profile(path: Path) -> AndroidPortProfile:
         abi=abi,
         api=api,
         capabilities=profile_capabilities(dependencies.get("capabilities")),
-        prefix=profile_relative_path(
-            path, dependencies.get("prefix"), "nativeDependencies.prefix"
-        ),
+        prefix=profile_prefix(path, dependencies, abi, api),
         native_library=native_library,
         jni_libs=jni_libs,
         emulator_lock=lock,
@@ -234,6 +264,10 @@ def validate_native_dependency_prefix(profile: AndroidPortProfile) -> None:
         for key, wanted in expected.items()
         if value.get(key) != wanted
     ]
+    if not isinstance(value.get("ndk"), str):
+        disagreements.append(
+            "ndk missing: an older android-port built it, build it again"
+        )
     declared_capabilities = value.get("capabilities")
     if not isinstance(declared_capabilities, list) or not all(
         isinstance(capability, str) for capability in declared_capabilities
@@ -284,8 +318,15 @@ def stage_package_runtime(profile: AndroidPortProfile) -> int:
     sources = package_runtime_sources(profile)
     destination = profile.jni_libs / profile.abi
     destination.mkdir(parents=True, exist_ok=True)
+    ndk = Path(
+        json.loads(
+            (profile.prefix / "android-port-dependencies.json").read_text(
+                encoding="utf-8"
+            )
+        )["ndk"]
+    )
     for name, source in sources:
-        shutil.copy2(source, destination / name)
+        stage_stripped_library(source, destination / name, ndk)
     print(f"Android package runtime staged: {destination}")
     return 0
 
@@ -450,10 +491,12 @@ def parse_args() -> argparse.Namespace:
         help="build the pinned SDL3, SDL3_image, and FreeType Android prefix",
     )
     dependencies.add_argument("--ndk", type=Path, required=True)
-    dependencies.add_argument("--prefix", type=Path, required=True)
     dependencies.add_argument(
-        "--abi", choices=tuple(NDK_TRIPLES), default="arm64-v8a"
+        "--prefix",
+        type=Path,
+        help="default: the prefix all projects with these pins share, which the last line names",
     )
+    dependencies.add_argument("--abi", choices=tuple(NDK_TRIPLES), default="arm64-v8a")
     dependencies.add_argument("--api", type=int, default=DEFAULT_ANDROID_API)
     dependencies.add_argument(
         "--jobs", type=int, default=max(1, min(os.cpu_count() or 1, 4))
@@ -502,7 +545,9 @@ def main() -> int:
                 abi=args.abi,
                 api=args.api,
                 ndk=args.ndk.resolve(),
-                prefix=args.prefix.resolve(),
+                prefix=args.prefix.resolve()
+                if args.prefix
+                else shared_prefix(ndk_version(args.ndk), args.abi, args.api),
             ),
             args.jobs,
         )

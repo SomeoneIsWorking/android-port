@@ -46,6 +46,21 @@ def verify_native_entry(library: Path, ndk: Path, entry: str = "main") -> None:
         )
 
 
+def stage_stripped_library(library: Path, destination: Path, ndk: Path) -> None:
+    """Give Gradle `library` without its debug information; the library itself keeps it for reading crashes."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            str(ndk_tool(ndk, "llvm-strip")),
+            "--strip-unneeded",
+            "-o",
+            str(destination),
+            str(library),
+        ],
+        check=True,
+    )
+
+
 def stage_gradle_runtime(prefix: Path, project: Path) -> None:
     sources = (
         (prefix / "share/android-port/sdl3-java", project / "app/src/main/java"),

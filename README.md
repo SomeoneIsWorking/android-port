@@ -72,15 +72,32 @@ uv run --frozen python tools/android_port.py with-emulator-lock \
 
 ## Consumer contract
 
-A consumer invokes this tool to build the configured SDK/NDK native prefix before
-its own CMake and Gradle build. The prefix is built once per NDK, API and pin set into a shared
-location outside any repository, e.g. `~/.local/share/android-port-deps/ndk-<version>/android-<api>/<abi>`:
+A consumer invokes this tool to get the native prefix before its own CMake and Gradle build. All projects share the
+prefixes, in `~/.local/share/android-port-deps` or `$ANDROID_PORT_DEPS_DIR`:
+`ndk-<version>/android-<api>/<abi>-<digest>`, the digest taken from the pins, options and toolchain file here. A prefix
+is built when nobody has asked for it yet; its sources and objects then go, and asking again only looks it up. One that
+no project asked for in 30 days goes when another is built. Downloads stay in `downloads/`.
 
 ```sh
 uv run --frozen python tools/android_port.py build-native-deps \
-  --ndk "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" \
-  --abi arm64-v8a --api 21 --prefix /path/to/build/deps/android/android-21/arm64-v8a
+  --ndk "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" --abi arm64-v8a --api 21
 ```
+
+`--prefix` puts it elsewhere. From Python: `shared_prefix(version, abi, api)`.
+
+## Toolchain file
+
+`cmake/android.toolchain.cmake` is what a title gives CMake (`toolchain_arguments(ndk, abi, api)` lists the arguments).
+It includes the NDK's own, which puts `-g` on every compile, and changes two things:
+
+- Debug information holds functions and lines only, compressed: enough for `llvm-symbolizer` and `ndk-stack` to read a
+  crash. `-DANDROID_PORT_DEBUG_INFO=full` keeps all of it for a debugger, as a Debug build does; `none` drops it.
+- Static libraries are thin: they name their objects instead of holding them a second time. A library that leaves its
+  build tree needs `-DANDROID_PORT_THIN_ARCHIVES=OFF`.
+
+`stage-package-runtime` gives Gradle stripped libraries, which Gradle copies several times. The library in the title's
+build tree keeps the lines; keep that file of each release to read its crashes. A title with its own staging uses
+`stage_stripped_library(library, destination, ndk)`.
 
 It supplies title-specific Gradle source, assets, package ID, version and signing
 credentials. Release signing is never synthesized here; the consuming title must
@@ -98,7 +115,7 @@ Gradle task selection stay in the title.
   "nativeDependencies": {
     "abi": "arm64-v8a",
     "api": 21,
-    "prefix": "../../build/deps/android/android-21/arm64-v8a",
+    "ndk": "28.2.13676358",
     "capabilities": ["sdl3", "image", "font", "format", "media"]
   },
   "package": {
@@ -113,8 +130,9 @@ Gradle task selection stay in the title.
 ```
 
 All paths are relative to the profile, so the file has no machine-specific path. `jniLibs` is a
-title build output, not a source-tree directory. The title supplies its host NDK path once; ABI, API and
-prefix then come only from the profile:
+title build output, not a source-tree directory. `ndk` is the NDK's version and selects the shared
+prefix; `prefix`, a relative path, names one of the title's own instead. The title supplies its host NDK path once; ABI,
+API and prefix then come only from the profile:
 
 ```sh
 uv run --frozen python tools/android_port.py build-profile-native-deps \
