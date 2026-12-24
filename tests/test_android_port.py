@@ -55,6 +55,42 @@ def check_toolchain_flags() -> None:
         assert read.stderr.count("--compress-debug-sections") == 1, read.stderr
 
 
+def check_other_prefix_is_forgotten() -> None:
+    """A build tree that moves to another shared prefix looks for its libraries there."""
+    with temporary_directory() as directory:
+        root = Path(directory)
+        toolchain = root / "ndk/build/cmake/android.toolchain.cmake"
+        toolchain.parent.mkdir(parents=True)
+        toolchain.touch()
+        (root / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.20)\nproject(moved NONE)\n"
+            f'include("{ROOT}/cmake/android.toolchain.cmake")\n'
+            "find_file(FOUND here.txt)\n"
+        )
+        for digest in ("0123456789ab", "ba9876543210"):
+            prefix = root / "deps/ndk-28.2.1/android-21" / f"arm64-v8a-{digest}"
+            (prefix / "include").mkdir(parents=True)
+            (prefix / "include/here.txt").touch()
+            subprocess.run(
+                [
+                    "cmake",
+                    "-S",
+                    str(root),
+                    "-B",
+                    str(root / "build"),
+                    f"-DANDROID_PORT_NDK={root / 'ndk'}",
+                    f"-DCMAKE_PREFIX_PATH={prefix}",
+                    f"-DCMAKE_FIND_ROOT_PATH={prefix}",
+                    "-DKEPT=a value of the title",
+                ],
+                check=True,
+                capture_output=True,
+            )
+            cache = (root / "build/CMakeCache.txt").read_text()
+            assert f"FOUND:FILEPATH={prefix}/include/here.txt" in cache, cache
+            assert "KEPT:UNINITIALIZED=a value of the title" in cache
+
+
 def check_shared_prefix() -> None:
     """One prefix per NDK, ABI, API and pins, built once whoever asks."""
     from android_native_contract import dependency_digest, ndk_version
@@ -131,6 +167,7 @@ def check_shared_prefix() -> None:
 
 def main() -> int:
     check_toolchain_flags()
+    check_other_prefix_is_forgotten()
     check_shared_prefix()
     assert android_port.SHARED_AVD == "codex_shared_api35"
     assert android_port.DEFAULT_ANDROID_API == 21

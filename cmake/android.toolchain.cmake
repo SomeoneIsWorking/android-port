@@ -9,6 +9,7 @@
 if(NOT ANDROID_PORT_NDK)
   message(FATAL_ERROR "android.toolchain.cmake needs -DANDROID_PORT_NDK=<path of the NDK>")
 endif()
+include("${CMAKE_CURRENT_LIST_DIR}/forget_other_prefix.cmake")
 include("${ANDROID_PORT_NDK}/build/cmake/android.toolchain.cmake")
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES ANDROID_PORT_NDK ANDROID_PORT_DEBUG_INFO ANDROID_PORT_THIN_ARCHIVES)
 

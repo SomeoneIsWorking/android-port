@@ -95,6 +95,9 @@ It includes the NDK's own, which puts `-g` on every compile, and changes two thi
 - Static libraries are thin: they name their objects instead of holding them a second time. A library that leaves its
   build tree needs `-DANDROID_PORT_THIN_ARCHIVES=OFF`.
 
+A build tree that moves to another shared prefix forgets the libraries it had found in the former one, as long as the
+title passes the prefix as `CMAKE_FIND_ROOT_PATH`.
+
 `stage-package-runtime` gives Gradle stripped libraries, which Gradle copies several times. The library in the title's
 build tree keeps the lines; keep that file of each release to read its crashes. An app
 bundle's crash symbols for Google Play are made from the staged library, so a Play build stages the unstripped one. A title with its own staging uses
