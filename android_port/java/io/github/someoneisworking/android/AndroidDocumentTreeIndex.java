@@ -12,7 +12,9 @@ import java.util.Map;
  *
  * <p>A document tree names files by provider document IDs, and the only way from a path to an ID
  * is one child query per directory. This keeps each directory's listing once it has been queried,
- * so resolving a path costs memory lookups after the first visit. Every mutation made through the
+ * so resolving a path costs memory lookups after the first visit. Any thread may call it: different
+ * directories are queried at the same time, and callers that want one directory while it is being
+ * queried share that query. Every mutation made through the
  * owning tree forgets the directory it changed; nothing else may change the tree while it is
  * mounted. Names are exact: case folding belongs to the consumer that needs it.</p>
  */
@@ -39,6 +41,7 @@ final class AndroidDocumentTreeIndex {
         }
     }
 
+    /** Called from several threads at once, for different directories. */
     interface Lister {
         List<Entry> children(String documentId) throws IOException;
     }
@@ -53,9 +56,46 @@ final class AndroidDocumentTreeIndex {
         }
     }
 
+    /**
+     * One query of one directory, and its answer for every caller that wants it.
+     *
+     * <p>A query belongs to the map only until its directory is forgotten: whoever asks after that
+     * finds nothing there and queries anew, and the old answer reaches only those who asked before.</p>
+     */
+    private static final class Listing {
+        private Map<String, Entry> names;
+        private Throwable failure;
+
+        synchronized void answer(Map<String, Entry> answer, Throwable refusal) {
+            names = answer;
+            failure = refusal;
+            notifyAll();
+        }
+
+        /** Not interruptible, as a provider query is not; the interrupt is kept for the caller. */
+        synchronized Map<String, Entry> await() throws IOException {
+            boolean interrupted = false;
+            while (names == null && failure == null) {
+                try {
+                    wait();
+                } catch (InterruptedException error) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+            if (names != null) return names;
+            if (failure instanceof Failure) {
+                Failure refused = new Failure(((Failure) failure).errno, failure.getMessage());
+                refused.initCause(failure);
+                throw refused;
+            }
+            throw new IOException("the directory query failed: " + failure, failure);
+        }
+    }
+
     private final Lister lister;
     private final Entry root;
-    private final Map<String, Map<String, Entry>> listings = new HashMap<>();
+    private final Map<String, Listing> listings = new HashMap<>();
 
     AndroidDocumentTreeIndex(String rootDocumentId, Lister lister) {
         if (rootDocumentId == null || lister == null) {
@@ -97,7 +137,7 @@ final class AndroidDocumentTreeIndex {
     }
 
     /** The entry at a path, or null when any component is absent. */
-    synchronized Entry find(String relativePath) throws IOException {
+    Entry find(String relativePath) throws IOException {
         Entry current = root;
         for (String part : components(relativePath)) {
             if (!current.directory) return null;
@@ -108,38 +148,67 @@ final class AndroidDocumentTreeIndex {
     }
 
     /** The directory at a path, refusing a missing or non-directory entry. */
-    synchronized Entry directory(String relativePath) throws IOException {
+    Entry directory(String relativePath) throws IOException {
         Entry entry = find(relativePath);
         if (entry == null) throw new Failure(ENOENT, "no such directory: " + relativePath);
         if (!entry.directory) throw new Failure(ENOTDIR, "not a directory: " + relativePath);
         return entry;
     }
 
-    synchronized List<Entry> list(String relativePath) throws IOException {
+    List<Entry> list(String relativePath) throws IOException {
         return Collections.unmodifiableList(new ArrayList<>(listing(directory(relativePath)).values()));
     }
 
     /** Drops the cached listing of a directory after a name in it changed. */
-    synchronized void forget(String relativeDirectory) throws IOException {
+    void forget(String relativeDirectory) throws IOException {
         Entry entry = find(relativeDirectory);
-        if (entry != null) listings.remove(entry.documentId);
+        if (entry == null) return;
+        synchronized (listings) {
+            listings.remove(entry.documentId);
+        }
     }
 
-    synchronized void clear() {
-        listings.clear();
+    void clear() {
+        synchronized (listings) {
+            listings.clear();
+        }
     }
 
     private Map<String, Entry> listing(Entry directory) throws IOException {
-        Map<String, Entry> names = listings.get(directory.documentId);
-        if (names != null) return names;
-        names = new HashMap<>();
+        Listing listing;
+        boolean ours = false;
+        synchronized (listings) {
+            listing = listings.get(directory.documentId);
+            if (listing == null) {
+                listing = new Listing();
+                listings.put(directory.documentId, listing);
+                ours = true;
+            }
+        }
+        if (!ours) return listing.await();
+        try {
+            Map<String, Entry> names = query(directory);
+            listing.answer(names, null);
+            return names;
+        } catch (Throwable error) {
+            /* Whatever ended the query, no caller is left waiting and the next one asks again. */
+            synchronized (listings) {
+                /* Map.remove(key, value) is newer than the oldest Android this runs on. */
+                if (listings.get(directory.documentId) == listing) listings.remove(directory.documentId);
+            }
+            listing.answer(null, error);
+            throw error;
+        }
+    }
+
+    private Map<String, Entry> query(Entry directory) throws IOException {
+        Map<String, Entry> names = new HashMap<>();
         for (Entry child : lister.children(directory.documentId)) {
             checkLeaf(child.name);
             if (names.put(child.name, child) != null) {
                 throw new Failure(EIO, "provider listed one name twice: " + child.name);
             }
         }
-        listings.put(directory.documentId, names);
         return names;
     }
 }

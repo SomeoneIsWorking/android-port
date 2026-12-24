@@ -6,6 +6,10 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 public final class AndroidDocumentTreeIndexTest {
     private static void check(boolean value, String reason) {
@@ -39,7 +43,181 @@ public final class AndroidDocumentTreeIndexTest {
         }
     }
 
-    public static void main(String[] args) throws IOException {
+    /** One provider query a test answers when it wants to. */
+    private static final class Query {
+        final String documentId;
+        final CompletableFuture<List<AndroidDocumentTreeIndex.Entry>> answer = new CompletableFuture<>();
+
+        Query(String documentId) {
+            this.documentId = documentId;
+        }
+
+        void names(String... names) {
+            List<AndroidDocumentTreeIndex.Entry> entries = new ArrayList<>();
+            for (String name : names) {
+                entries.add(new AndroidDocumentTreeIndex.Entry(name, name, !name.contains("."), 0, 0));
+            }
+            answer.complete(entries);
+        }
+    }
+
+    /** A provider that answers nothing by itself: a test takes each query and holds it. */
+    private static final class HeldProvider implements AndroidDocumentTreeIndex.Lister {
+        final BlockingQueue<Query> asked = new LinkedBlockingQueue<>();
+
+        @Override
+        public List<AndroidDocumentTreeIndex.Entry> children(String documentId) throws IOException {
+            Query query = new Query(documentId);
+            asked.add(query);
+            try {
+                return query.answer.join();
+            } catch (java.util.concurrent.CompletionException error) {
+                if (error.getCause() instanceof IOException) throw (IOException) error.getCause();
+                if (error.getCause() instanceof Error) throw (Error) error.getCause();
+                throw error;
+            }
+        }
+
+        Query next() throws InterruptedException {
+            Query query = asked.poll(20, TimeUnit.SECONDS);
+            check(query != null, "the provider was not asked");
+            return query;
+        }
+    }
+
+    /** A lookup on a thread of its own: "found", "absent" or "errno N". */
+    private static final class Caller {
+        final CompletableFuture<String> result = new CompletableFuture<>();
+        final Thread thread;
+
+        Caller(AndroidDocumentTreeIndex index, String path) {
+            thread = new Thread(() -> {
+                try {
+                    result.complete((index.find(path) == null ? "absent" : "found")
+                            + (Thread.currentThread().isInterrupted() ? ", interrupted" : ""));
+                } catch (AndroidDocumentTreeIndex.Failure error) {
+                    result.complete("errno " + error.errno);
+                } catch (Throwable error) {
+                    result.complete(error.getClass().getSimpleName());
+                }
+            });
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        void waits() throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (thread.getState() != Thread.State.WAITING) {
+                check(thread.isAlive() && System.nanoTime() < deadline, "the caller did not wait");
+                Thread.onSpinWait();
+            }
+        }
+
+        void answers(String expected, String reason) throws Exception {
+            String answer = result.get(20, TimeUnit.SECONDS);
+            check(answer.equals(expected), reason + ": " + answer);
+        }
+    }
+
+    /** A tree whose root holds the directories "a" and "b", already listed. */
+    private static AndroidDocumentTreeIndex listedRoot(HeldProvider provider) throws Exception {
+        AndroidDocumentTreeIndex index = new AndroidDocumentTreeIndex("root", provider);
+        Caller first = new Caller(index, "a");
+        provider.next().names("a", "b");
+        first.answers("found", "the root was not listed");
+        return index;
+    }
+
+    private static void checkConcurrentQueries() throws Exception {
+        HeldProvider provider = new HeldProvider();
+        AndroidDocumentTreeIndex index = listedRoot(provider);
+        Caller inA = new Caller(index, "a/1.igb");
+        Query a = provider.next();
+        Caller inB = new Caller(index, "b/2.igb");
+        Query b = provider.next();
+        check(a.documentId.equals("a") && b.documentId.equals("b"), "two directories did not overlap");
+        Caller alsoInA = new Caller(index, "a/missing.igb");
+        alsoInA.waits();
+        check(provider.asked.isEmpty(), "a directory being queried was asked for again");
+        b.names("2.igb");
+        inB.answers("found", "a directory waited for another one's query");
+        a.names("1.igb");
+        inA.answers("found", "the querying caller");
+        alsoInA.answers("absent", "the caller that shared the query");
+    }
+
+    private static void checkForgottenWhileQueried(boolean everything) throws Exception {
+        HeldProvider provider = new HeldProvider();
+        AndroidDocumentTreeIndex index = listedRoot(provider);
+        Caller before = new Caller(index, "a/new.igb");
+        Query old = provider.next();
+        if (everything) {
+            index.clear();
+        } else {
+            index.forget("a");
+        }
+        Caller after = new Caller(index, "a/new.igb");
+        if (everything) provider.next().names("a", "b");
+        Query fresh = provider.next();
+        check(fresh.documentId.equals("a"), "a caller after the change joined the old query");
+        fresh.names("new.igb");
+        after.answers("found", "the caller after the change");
+        old.names();
+        before.answers("absent", "the caller before the change");
+        check(index.find("a/new.igb") != null, "the old answer replaced the new one");
+        check(provider.asked.isEmpty(), "the new answer was not kept");
+
+        /* The old answer arriving first is not kept either. */
+        index.forget("b");
+        Caller early = new Caller(index, "b/new.igb");
+        old = provider.next();
+        index.forget("b");
+        old.names();
+        early.answers("absent", "the caller before the second change");
+        Caller late = new Caller(index, "b/new.igb");
+        provider.next().names("new.igb");
+        late.answers("found", "an answer from before the change was kept");
+    }
+
+    private static void checkFailedQuery(Throwable error, String answer) throws Exception {
+        HeldProvider provider = new HeldProvider();
+        AndroidDocumentTreeIndex index = listedRoot(provider);
+        Caller asking = new Caller(index, "a/1.igb");
+        Query query = provider.next();
+        Caller waiting = new Caller(index, "a/1.igb");
+        waiting.waits();
+        query.answer.completeExceptionally(error);
+        waiting.answers(answer, "the caller waiting on a failed query");
+        String asked = asking.result.get(20, TimeUnit.SECONDS);
+        check(asked.equals(answer) || asked.equals(error.getClass().getSimpleName()),
+                "the caller whose query failed: " + asked);
+        Caller again = new Caller(index, "a/1.igb");
+        provider.next().names("1.igb");
+        again.answers("found", "a failed query left something behind");
+    }
+
+    private static void checkInterruptedCallers() throws Exception {
+        HeldProvider provider = new HeldProvider();
+        AndroidDocumentTreeIndex index = listedRoot(provider);
+        Caller asking = new Caller(index, "a/1.igb");
+        Query query = provider.next();
+        Caller waiting = new Caller(index, "a/1.igb");
+        waiting.waits();
+        asking.thread.interrupt();
+        waiting.thread.interrupt();
+        query.names("1.igb");
+        waiting.answers("found, interrupted", "an interrupted caller that waited");
+        asking.answers("found, interrupted", "an interrupted caller that asked");
+    }
+
+    public static void main(String[] args) throws Exception {
+        checkConcurrentQueries();
+        checkForgottenWhileQueried(false);
+        checkForgottenWhileQueried(true);
+        checkFailedQuery(new AndroidDocumentTreeIndex.Failure(13, "revoked"), "errno 13");
+        checkFailedQuery(new OutOfMemoryError("a query that dies"), "IOException");
+        checkInterruptedCallers();
+
         check(AndroidDocumentTreeIndex.components("").isEmpty(), "empty path is not the root");
         check(AndroidDocumentTreeIndex.components("game/Data/a.igb")
                 .equals(Arrays.asList("game", "Data", "a.igb")), "components split wrongly");
@@ -113,6 +291,6 @@ public final class AndroidDocumentTreeIndexTest {
         } catch (AndroidDocumentTreeIndex.Failure expected) {
             check(expected.errno == AndroidDocumentTreeIndex.EINVAL, "wrong errno for an unsafe name");
         }
-        System.out.println("AndroidDocumentTreeIndex: path, cache, invalidation and refusal contracts hold");
+        System.out.println("AndroidDocumentTreeIndex: path, cache, invalidation, concurrency and refusal contracts hold");
     }
 }
