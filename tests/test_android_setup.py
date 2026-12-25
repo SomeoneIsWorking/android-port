@@ -16,7 +16,7 @@ from android_setup import SetupRequest, set_up
 
 PACKAGE = "io.github.someoneisworking.game"
 
-# The device: paths under /sdcard lie in $DEVICE, `monkey` is the app's start and runs $APP, and dumpsys says who is in front.
+# The device: paths under /sdcard lie in $DEVICE, `am start` is the app's start and runs $APP, and dumpsys says who is in front.
 ADB = """#!/bin/sh
 shift 2
 echo "$1 $2" >> "$DEVICE/log"
@@ -34,8 +34,8 @@ shell)
   case $command in
   pidof) [ -e "$DEVICE/front" ] && echo 12 ;;
   dumpsys) cat "$DEVICE/front" ;;
-  monkey) [ -z "$APP" ] || "$APP" "$DEVICE/sdcard/Android/data/$2/files" "$DEVICE/private" ;;
-  am) exit 0 ;;
+  cmd) for word; do last=$word; done; printf 'priority=0\\n%s/.Main\\n' "$last" ;;
+  am) [ "$1" = start ] || exit 0; set -- am "${3%%/*}"; [ -z "$APP" ] || "$APP" "$DEVICE/sdcard/Android/data/$2/files" "$DEVICE/private" ;;
   *) line=$command; for word; do line="$line $(printf '%s' "$word" | sed "s#/sdcard#$DEVICE/sdcard#")"; done; umask 007; sh -c "$line" ;;
   esac ;;
 esac

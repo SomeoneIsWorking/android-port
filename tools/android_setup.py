@@ -84,7 +84,12 @@ def hand_over(device: Device, request: SetupRequest) -> None:
 def start_and_check(device: Device, request: SetupRequest) -> str:
     """Opens the app until it has answered, and closes it again."""
     folder = app_folder(request.package)
-    device.do("shell", "monkey", "-p", request.package, "-c", "android.intent.category.LAUNCHER", "1")
+    # Not `monkey`: it leaves the device's auto-rotate switched on.
+    found = device.do("shell", "cmd", "package", "resolve-activity", "--brief", "-c", "android.intent.category.LAUNCHER", request.package)
+    activity = (found.split() or [""])[-1]
+    if "/" not in activity:
+        raise SystemExit(f"{request.package} has no screen to open: {found}")
+    device.do("shell", "am", "start", "-n", shlex.quote(activity))
     try:
         for _ in range(request.seconds):
             time.sleep(1)

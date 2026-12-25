@@ -27,10 +27,17 @@ Everything lies in the app's own folder on the shared storage, `/sdcard/Android/
 The app looks when it starts **and has no game yet**, checks the files with the same rules as its set-up screen, and shows a refusal there.
 What adb makes there belongs to adb, so the tool opens `handed/` to everybody (`chmod -R a+rwX`); by hand, do the same.
 A game it already holds is left alone; saves are never touched.
+Once it has taken the files, the app goes on with its own set-up by itself, without a press: nobody is there to give one.
+
+Seen on the Huawei tablet (2026-12-25):
+
+- A pushed file stays owned by `shell`, open to everybody; the app reads and renames it without trouble.
+- adb cannot move an app's folder out of `Android/data`: `mv` copies it and then fails to delete the original. Look at the copy before
+  uninstalling the app it came from.
 
 A C++ app includes `android_port/native/android_port/handed_files.h`. `take` renames within the shared storage, so a game of several GB is
 held once when the app reads it from there; into private storage it is a copy, fit for small files.
 
 First used by FFA (Lua, its own half of the protocol). Tried on a fresh install on a Huawei tablet, 2026-12-25: a wrong file refused with
 its reason, the right one taken, an update that keeps the game, no change while the app is open, and a folder of 1 GB handed over. The C++
-header has run on a computer only (`tests/test_android_setup.py`); the first C++ port to use it checks `take` on a device.
+header has since run there in X-Men Legends II (a folder of 2.2 GB, renamed) and in Zelda 3D (files of 512 MB and 1 GB).
