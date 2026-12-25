@@ -70,6 +70,11 @@ uv run --frozen python tools/android_port.py with-emulator-lock \
   --serial emulator-5554 --path /sdcard/Download/benefactor-emulator-test
 ```
 
+## Setting a game up from the computer
+
+`android_port.py set-up` installs an APK and hands the player's game files to the app, with nothing to tap on the device. The app's half is
+one C++ header. [docs/remote-setup.md](docs/remote-setup.md) has the command and what an app must do.
+
 ## Consumer contract
 
 A consumer invokes this tool to get the native prefix before its own CMake and Gradle build. All projects share the

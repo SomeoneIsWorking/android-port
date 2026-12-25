@@ -24,7 +24,9 @@ jobs:
           version: "0.10.12"
           enable-cache: false
       - name: Run synthetic profile, staging, archive, and emulator-policy tests
-        run: uv run --frozen python tests/test_android_port.py
+        run: |
+          uv run --frozen python tests/test_android_port.py
+          uv run --frozen python tests/test_android_setup.py
 
   java-contract:
     name: ${{ matrix.os }} Java 17 Android framework contracts

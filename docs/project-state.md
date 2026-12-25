@@ -26,6 +26,7 @@ package contract on the declared Android ABI/API floor.
 | S005 | Installable APK build and inspection | blocked | No title application exists in this shared repository | — |
 | S006 | Linux/macOS/Windows desktop product | blocked | This repository owns Android build/package plumbing, not a desktop runtime | — |
 | S007 | Shared Android application framework for Activity lifecycle, SAF import, notifications, and raw touch contacts | partial | S001 | — |
+| S008 | A game set up on a device from the computer, game files included | partial | — | — |
 
 ### S001 — Android dependency prefix
 
@@ -95,6 +96,14 @@ test classes locally. The CI matrix is configured to run the same command on
 Linux, macOS, and Windows with Java 17. Gap: the Android-dependent Activity,
 SAF transport, notification, and complete package/device path still need compilation and
 runtime verification through a consuming title.
+
+### S008 — Set-up from the computer
+
+`android_port.py set-up` with the app's half of the protocol in FFA, on a fresh install on a Huawei tablet: refused, taken, updated, left
+alone while open, and a 1 GB folder handed over.
+
+Evidence: that run on 2026-12-25 and `tests/test_android_setup.py`, which also runs the C++ header on a computer.
+Gap: no C++ port has used `handed_files.h` on a device yet.
 
 ## Host CI support
 

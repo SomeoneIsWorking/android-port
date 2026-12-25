@@ -54,6 +54,7 @@ from android_package import (
     verify_apk_signature,
     verify_native_entry,
 )
+from android_setup import SetupRequest, set_up
 
 __all__ = [
     "DEFAULT_ANDROID_API",
@@ -474,6 +475,13 @@ def remove_emulator_test_directory(serial: str, directory: str) -> int:
     return 0
 
 
+def named_file(text: str) -> tuple[str, Path]:
+    name, separator, path = text.partition("=")
+    if not separator or not path:
+        raise argparse.ArgumentTypeError("give NAME=PATH")
+    return name, Path(path)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="operation", required=True)
@@ -527,6 +535,18 @@ def parse_args() -> argparse.Namespace:
     )
     cleanup.add_argument("--serial", required=True)
     cleanup.add_argument("--path", required=True)
+    setup = commands.add_parser(
+        "set-up",
+        help="install a game and hand its files over, with nothing to tap (docs/remote-setup.md)",
+    )
+    setup.add_argument("--serial", required=True)
+    setup.add_argument("--package", required=True)
+    setup.add_argument("--apk", type=Path)
+    setup.add_argument(
+        "--file", action="append", default=[], type=named_file, metavar="NAME=PATH"
+    )
+    setup.add_argument("--start", action="store_true")
+    setup.add_argument("--seconds", type=int, default=60)
     return parser.parse_args()
 
 
@@ -567,6 +587,17 @@ def main() -> int:
         )
     if args.operation == "remove-emulator-test-directory":
         return remove_emulator_test_directory(args.serial, args.path)
+    if args.operation == "set-up":
+        request = SetupRequest(
+            serial=args.serial,
+            package=args.package,
+            files=dict(args.file),
+            apk=args.apk,
+            start=args.start,
+            seconds=args.seconds,
+        )
+        print(set_up(request, executable("adb")))
+        return 0
     raise AssertionError(f"unknown command {args.operation}")
 
 
